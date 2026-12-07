@@ -36,7 +36,7 @@ async def lookup(url: str, policy_number: str) -> str:
             headers=headers, timeout=timeout, auth=auth, event_hooks={"response": [capture]}
         )
 
-    # The same credentials the agent's model calls carry: the run's gateway token and the run.
+    # The same credentials the agent's model calls carry: the gateway token and the run.
     headers = {"Authorization": f"Bearer {gateway_token()}", **run_headers()}
     try:
         async with streamablehttp_client(url, headers=headers, httpx_client_factory=client) as (

@@ -129,8 +129,9 @@ class TrackingLM(dspy.LM):
             if messages:
                 messages = self._truncate_messages(messages, self.max_context_window)
 
-        if gateway_token():
-            kwargs["api_key"] = gateway_token()
+        token = gateway_token()
+        if token:
+            kwargs["api_key"] = token
             kwargs["headers"] = run_headers()
 
         # dspy.LM.forward is unannotated and pyright infers a union that

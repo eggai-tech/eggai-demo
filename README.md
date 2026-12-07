@@ -176,6 +176,12 @@ audience once per run, with its own client secret
 (`<PREFIX>KEYCLOAK_CLIENT_SECRET`), and sends it as the bearer on every model
 and MCP call.
 
+Some gateways identify an agent by the ServiceAccount token of its pod. For
+such a gateway, set `GATEWAY_TOKEN_FILE` (no prefix) to the path of the
+projected token, and leave `<PREFIX>GATEWAY_AUDIENCE` empty. Each agent then
+reads the file on every model and MCP call and sends the token as the bearer.
+The agent makes no token exchange for the gateway.
+
 Realm edits in `keycloak/realm-export.json` do not re-import into an
 already-running Keycloak. To pick them up:
 
