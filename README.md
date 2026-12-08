@@ -216,6 +216,11 @@ TRIAGE_LANGUAGE_MODEL=lm_studio/gemma-3-12b-it-qat
 # OPENAI_API_KEY=sk-...
 ```
 
+A model sometimes ends its reply before the last output field. The agent
+cannot read such a reply and answers with an error. To let the agent send the
+request again, set `<PREFIX>LANGUAGE_MODEL_PARSE_RETRIES` to the number of
+retries, from 0 to 5. The default is 0: one model call for each prediction.
+
 ## Requirements
 
 - **Python** 3.11+

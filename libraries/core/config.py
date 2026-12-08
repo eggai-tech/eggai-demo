@@ -7,6 +7,7 @@ class BaseAgentConfig(BaseSettings):
     deployment_namespace: str | None = Field(default=None)
     language_model: str = Field(default="openai/gpt-4o-mini")
     language_model_api_base: str | None = Field(default=None)
+    language_model_parse_retries: int = Field(default=0, ge=0, le=5)
     cache_enabled: bool = Field(default=False)
     kafka_bootstrap_servers: str = Field(default="localhost:19092")
     kafka_ca_content: str = Field(default="")

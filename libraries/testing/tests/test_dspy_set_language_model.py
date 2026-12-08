@@ -31,6 +31,75 @@ class UnparseableLM(dspy.BaseLM):
         )
 
 
+CUT_AFTER_REASONING = "[[ ## reasoning ## ]]\nThe record has the answer. I will give it in the required format."
+COMPLETE = "[[ ## reasoning ## ]]\nThe record has the answer.\n\n[[ ## answer ## ]]\nPaid\n\n[[ ## completed ## ]]"
+
+
+class ScriptedLM(dspy.BaseLM):
+    """Answers with the given completions in turn, the last one for every further call."""
+
+    def __init__(self, *completions):
+        super().__init__(model="fake")
+        self.completions = completions
+        self.kwargs_seen = []
+
+    def forward(self, prompt=None, messages=None, **kwargs):
+        self.kwargs_seen.append(kwargs)
+        content = self.completions[min(len(self.kwargs_seen), len(self.completions)) - 1]
+        return litellm.ModelResponse(
+            choices=[{"message": {"content": content}, "finish_reason": "stop"}],
+            usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        )
+
+    async def aforward(self, prompt=None, messages=None, **kwargs):
+        return self.forward(prompt, messages, **kwargs)
+
+
+def test_a_reply_cut_after_the_first_field_is_asked_again():
+    lm = ScriptedLM(CUT_AFTER_REASONING, COMPLETE)
+    with dspy.context(lm=lm, adapter=ChatAdapter(parse_retries=1)):
+        prediction = dspy.ChainOfThought("question -> answer")(question="status?")
+
+    assert prediction.answer == "Paid"
+    assert len(lm.kwargs_seen) == 2
+
+
+def test_the_repeated_request_goes_past_the_cache():
+    lm = ScriptedLM(CUT_AFTER_REASONING, COMPLETE)
+    with dspy.context(lm=lm, adapter=ChatAdapter(parse_retries=1)):
+        dspy.ChainOfThought("question -> answer")(question="status?")
+
+    first, second = lm.kwargs_seen
+    assert first.get("cache") is not False
+    assert second["cache"] is False
+
+
+def test_the_adapter_gives_up_after_its_retries():
+    lm = ScriptedLM(CUT_AFTER_REASONING)
+    with dspy.context(lm=lm, adapter=ChatAdapter(parse_retries=2)), pytest.raises(AdapterParseError):
+        dspy.ChainOfThought("question -> answer")(question="status?")
+
+    assert len(lm.kwargs_seen) == 3
+
+
+def test_without_retries_a_cut_reply_is_one_call():
+    lm = ScriptedLM(CUT_AFTER_REASONING, COMPLETE)
+    with dspy.context(lm=lm, adapter=ChatAdapter()), pytest.raises(AdapterParseError):
+        dspy.ChainOfThought("question -> answer")(question="status?")
+
+    assert len(lm.kwargs_seen) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_async_call_is_asked_again():
+    lm = ScriptedLM(CUT_AFTER_REASONING, COMPLETE)
+    with dspy.context(lm=lm, adapter=ChatAdapter(parse_retries=1)):
+        prediction = await dspy.ChainOfThought("question -> answer").acall(question="status?")
+
+    assert prediction.answer == "Paid"
+    assert len(lm.kwargs_seen) == 2
+
+
 class Route(enum.StrEnum):
     BillingAgent = "BillingAgent"
     PolicyAgent = "PolicyAgent"
@@ -214,10 +283,22 @@ class TestTrackingLM:
             mock_dspy_settings.configure.assert_called_once_with(track_usage=True)
             assert result is mock_lm_instance
 
+    @patch("dspy.settings")
+    @patch("dspy.configure")
+    @patch("libraries.ml.dspy.language_model.TrackingLM")
+    def test_dspy_set_language_model_passes_the_parse_retries(self, mock_tracking_lm, mock_configure, mock_dspy_settings):
+        mock_settings = Mock(language_model="openai/gpt-4", cache_enabled=False, language_model_api_base=None)
+        mock_settings.language_model_parse_retries = 2
+
+        dspy_set_language_model(mock_settings)
+
+        assert mock_configure.call_args.kwargs["adapter"].parse_retries == 2
+
     def test_parse_failure_makes_a_single_lm_call(self):
         """A parse failure must not trigger dspy's hidden JSONAdapter regeneration."""
         settings = Mock(language_model="openai/gpt-4o-mini", cache_enabled=False, language_model_api_base=None)
         settings.max_context_window = None
+        settings.language_model_parse_retries = 0
         dspy_set_language_model(settings)
 
         lm = UnparseableLM()

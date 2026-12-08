@@ -24,10 +24,47 @@ class ChatAdapter(dspy.ChatAdapter):
     a value, and writes ``NoneType`` or the field's JSON schema where it means None. It also answers with the
     output fields as one JSON object now and then, keys sometimes still in ``[[ ## field ## ]]``; that is read
     as JSON, without asking the model again.
+
+    A reply that still does not parse, for example one that ends after the first output field, is an error
+    unless ``parse_retries`` is above zero: the adapter then sends the same request again, up to that many
+    times. The repeated request has the format and the streaming of the first one, and it goes past dspy's
+    cache, which holds the reply that did not parse.
     """
 
-    def __init__(self, **kwargs):
+    def __init__(self, parse_retries: int = 0, **kwargs):
         super().__init__(use_json_adapter_fallback=False, **kwargs)
+        self.parse_retries = parse_retries
+
+    def _retry_kwargs(self, lm_kwargs, signature, retries_left):
+        from libraries.observability.logger import get_console_logger
+
+        get_console_logger("dspy_language_model").warning(
+            f"The model's reply did not parse into {list(signature.output_fields)}; asking again "
+            f"(retry {self.parse_retries - retries_left} of {self.parse_retries})"
+        )
+        return {**lm_kwargs, "cache": False}
+
+    def __call__(self, lm, lm_kwargs, signature, demos, inputs):
+        retries_left = self.parse_retries
+        while True:
+            try:
+                return super().__call__(lm, lm_kwargs, signature, demos, inputs)
+            except AdapterParseError:
+                if retries_left <= 0:
+                    raise
+                retries_left -= 1
+                lm_kwargs = self._retry_kwargs(lm_kwargs, signature, retries_left)
+
+    async def acall(self, lm, lm_kwargs, signature, demos, inputs):
+        retries_left = self.parse_retries
+        while True:
+            try:
+                return await super().acall(lm, lm_kwargs, signature, demos, inputs)
+            except AdapterParseError:
+                if retries_left <= 0:
+                    raise
+                retries_left -= 1
+                lm_kwargs = self._retry_kwargs(lm_kwargs, signature, retries_left)
 
     def parse(self, signature, completion):
         completion = re.sub(r"[ \t]{2,}#[^\n]*", "", completion)
@@ -169,7 +206,10 @@ def dspy_set_language_model(settings, overwrite_cache_enabled: bool | None = Non
     logger.info(f"Max context window: {language_model.max_context_window}")
     logger.info(f"LM Studio model: {language_model.is_lm_studio}")
 
-    dspy.configure(lm=language_model, adapter=ChatAdapter())
+    parse_retries = getattr(settings, "language_model_parse_retries", 0)
+    logger.info(f"Parse retries: {parse_retries}")
+
+    dspy.configure(lm=language_model, adapter=ChatAdapter(parse_retries=parse_retries))
     dspy.settings.configure(track_usage=True)
 
     return language_model
