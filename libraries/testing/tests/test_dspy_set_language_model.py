@@ -1,7 +1,7 @@
 """Tests for DSPy language model configuration."""
 
 import enum
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import Mock, patch
 
 import dspy
@@ -165,6 +165,37 @@ def test_lenient_adapter_reads_json_keyed_by_field_markers():
     completion = f'```json\n{{"[[ ## category ## ]]": {SCHEMA},\n"[[ ## reference ## ]]": "Section 3.1"}}\n```'
     parsed = ChatAdapter().parse(CategorySignature, completion)
     assert parsed == {"category": None, "reference": "Section 3.1"}
+
+
+class StepSignature(dspy.Signature):
+    question: str = dspy.InputField()
+    next_thought: str = dspy.OutputField()
+    next_tool_name: Literal["get_claim_status", "finish"] = dspy.OutputField()
+    next_tool_args: dict[str, Any] = dspy.OutputField()
+
+
+def test_lenient_adapter_reads_markers_written_at_the_end_of_a_value():
+    completion = (
+        "[[ ## next_thought ## ]]\n"
+        "The user gave a claim number, so I can check the claim status with the tool. [[ ## next_tool_name ## ]]\n"
+        "get_claim_status [[ ## next_tool_args ## ]]\n"
+        '{"claim_number": "1001"} [[ ## completed ## ]]'
+    )
+    parsed = ChatAdapter().parse(StepSignature, completion)
+    assert parsed == {
+        "next_thought": "The user gave a claim number, so I can check the claim status with the tool.",
+        "next_tool_name": "get_claim_status",
+        "next_tool_args": {"claim_number": "1001"},
+    }
+
+
+def test_lenient_adapter_keeps_a_marker_of_no_output_field_inside_a_value():
+    completion = (
+        "[[ ## next_thought ## ]]\nThe reply format ends with [[ ## done ## ]] in some systems.\n\n"
+        "[[ ## next_tool_name ## ]]\nfinish\n\n[[ ## next_tool_args ## ]]\n{}\n\n[[ ## completed ## ]]"
+    )
+    parsed = ChatAdapter().parse(StepSignature, completion)
+    assert parsed["next_thought"] == "The reply format ends with [[ ## done ## ]] in some systems."
 
 
 def test_lenient_adapter_still_rejects_unknown_members():

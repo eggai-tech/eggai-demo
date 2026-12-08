@@ -24,6 +24,8 @@ class ChatAdapter(dspy.ChatAdapter):
     a value, and writes ``NoneType`` or the field's JSON schema where it means None. It also answers with the
     output fields as one JSON object now and then, keys sometimes still in ``[[ ## field ## ]]``; that is read
     as JSON, without asking the model again.
+    gpt-5.4-mini now and then writes the marker of the next field at the end of a value's line, where dspy
+    does not see it; the marker is moved to a line of its own.
 
     A reply that still does not parse, for example one that ends after the first output field, is an error
     unless ``parse_retries`` is above zero: the adapter then sends the same request again, up to that many
@@ -71,6 +73,8 @@ class ChatAdapter(dspy.ChatAdapter):
         completion = re.sub(r'\{"anyOf":[^\n]*\}\n(?=[^\n\[])', "", completion)
         completion = re.sub(r'"\[\[ ## (\w+) ## \]\]"', r'"\1"', completion)
         completion = re.sub(r'\bNoneType\b|\{"anyOf":[^\n]*\}', "None", completion)
+        markers = "|".join(map(re.escape, [*signature.output_fields, "completed"]))
+        completion = re.sub(rf"(?<=\S)[ \t]*(\[\[ ## (?:{markers}) ## \]\])", r"\n\1", completion)
         for field in signature.output_fields.values():
             for enum_type in _enum_types(field.annotation):
                 names = "|".join(map(re.escape, enum_type.__members__))
